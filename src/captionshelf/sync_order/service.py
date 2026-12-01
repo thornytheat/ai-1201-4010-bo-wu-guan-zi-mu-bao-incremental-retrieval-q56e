@@ -11,6 +11,10 @@ def _base_rank(query, offers, source, frame):
         raise InputError('invalid rank settings')
     tune = RankTuning.parse(section)
     if not offers:
+        if query.followup and not query.anchor:
+            return Selection.absent('referent-needs-clarification')
+        if query.followup and query.anchor:
+            return Selection.absent('anchored-film-unavailable')
         return Selection.absent('no-eligible-retrieval')
     filtered = tuple(item for item in offers if item.score >= tune.minimum)
     if not filtered:

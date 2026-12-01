@@ -1,5 +1,5 @@
 from dataclasses import replace
-from ..domain import InputError, fingerprint, fresh, read_records, rows, terms
+from ..domain import InputError, fingerprint, fresh, match_anchor, read_records, rows, terms
 from .contracts import Mutation, catalogue
 
 
@@ -55,6 +55,11 @@ def choose_source(frame, query):
     indexed = frame.data.get('postings', {})
     current = tuple(replace(rec,subtitle_parameters=rec.subtitle_parameters | {'_published_terms':indexed.get(rec.key)})
                     for rec in fresh(records, query.at))
+    if query.followup and query.anchor:
+        # A follow-up is about the film confirmed on the previous turn. Keep
+        # only records that match that stable identity so a same-titled card in
+        # the current edition cannot take its place.
+        current = tuple(rec for rec in current if match_anchor(rec, query.anchor))
     return current, {'materialized_index_key': fingerprint([frame.subtitle_release.digest, [item.key for item in current]])}
 
 

@@ -52,9 +52,9 @@ class PlaybackDesk:
         visibility = fingerprint((actor.key, sorted(actor.roles), actor.operator))
         session = wording(envelope.get('session', ''),'session',80)
         turn = integer(envelope.get('turn',0),'turn')
-        anchor = ''
+        anchor = None
         if frame.subtitle_release.cursor == head and session and turn:
-            anchor = self.store.contextual_hint(actor.key,session,turn,head,visibility)
+            anchor = self.store.contextual_hint(actor.key,session,turn,visibility)
         query = intake.preflight(envelope,actor,frame,now,anchor)
         entry = sources.resolve(frame,query)
         admitted, denials = gate.filter_records(query,entry,frame)
@@ -93,7 +93,7 @@ class PlaybackDesk:
         gate_info = gate.inspect_gate(query,state,frame)
         gate_info['active_withdrawals'] = gate.hold_overview(frame,query.at)
         gate_info['totals'] = gate.exclusion_counts(state,allowed,denials)
-        return {'intake':intake.inspect(raw,actor,frame,query.at),'source':sources.inventory(frame,query),
+        return {'intake':intake.inspect(raw,actor,frame,query.at,query.anchor),'source':sources.inventory(frame,query),
                 'gate':gate_info,'recall':recall.diagnose(query,state,allowed,frame),
                 'ranking':order.explain_order(offers,assigned,query.limit),
                 'released_cursor':frame.subtitle_release.cursor}

@@ -7,7 +7,6 @@ class Instruction:
     status: str
     items: tuple[dict, ...] = ()
     checks: tuple[str, ...] = ()
-    anchor: str = ''
     details: dict = field(default_factory=dict)
 
     @classmethod

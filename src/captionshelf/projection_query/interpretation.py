@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from ..domain import InputError, integer, string_set, terms, wording
+from ..domain import InputError, anchor_terms, identifies_film, integer, string_set, terms, wording
 from .contracts import Expansion, cleaned_words, configured
 
 
@@ -21,22 +21,32 @@ class FollowUp:
         lowered = text.casefold().strip(' ?!。？')
         return any(lowered == mark or lowered.startswith(mark+' ') for mark in self.markers) or not words
 
-    def apply(self, query, hint):
+    def apply(self, query, anchor):
         context_terms = tuple(t for t in query.script_terms if t not in self.prohibit and t not in self.markers)
-        if not self.is_followup(query.text, query.script_terms):
+        detected = self.is_followup(query.text, query.script_terms)
+        if query.session:
+            if not detected:
+                return Expansion(context_terms, ())
+            if identifies_film(anchor):
+                # The previous turn confirmed the film; reuse its stable identity
+                # instead of relying on whatever title the duty officer repeats.
+                return Expansion(context_terms, ('conversation-anchor',)).extend(*anchor_terms(anchor))
+            # A follow-up without a usable anchor is not enough to continue;
+            # refuse to guess from a title alone.
+            return Expansion((), ('referent-needs-clarification',))
+        if not detected:
             return Expansion(context_terms, ())
-        if query.session and hint:
-            return Expansion(context_terms, ('conversation-anchor',)).extend(*terms(hint))
         return Expansion(context_terms, ('referent-needs-clarification',)).extend(*self.alternative)
 
 
-def interpret(query, frame, hint):
+def interpret(query, frame, anchor):
     preferences = configured(frame, 'conversation')
     work = FollowUp.load(preferences)
     language = wording(query.playback_settings.get('language', ''), 'language', 24).casefold()
     if language and not language.replace('-', '').isalnum():
         raise InputError('invalid language code')
-    return work.apply(query, hint), query.playback_settings | {'language': language}
+    detected = work.is_followup(query.text, query.script_terms)
+    return work.apply(query, anchor), query.playback_settings | {'language': language}, bool(query.session) and detected
 
 
 def split_questions(text):

@@ -114,15 +114,28 @@ class RightsRegister:
             return [dict(zip(('cursor','at','generation','operation'), row)) for row in db.execute(
                 'SELECT cursor,at,edition,operation FROM activations ORDER BY cursor DESC LIMIT 50')]
 
-    def contextual_hint(self, actor, session, turn, cursor, visibility):
+    def contextual_hint(self, actor, session, turn, visibility):
         if not session:
-            return ''
+            return None
         with self.connect() as db:
-            row = db.execute('SELECT cursor,turn,visibility,anchor FROM conversations WHERE actor=? AND session=?',
+            row = db.execute('SELECT turn,visibility,anchor FROM conversations WHERE actor=? AND session=?',
                              (actor, session)).fetchone()
-        if row and row[:3] == (cursor, turn - 1, visibility):
-            return row[3]
-        return ''
+        # The anchor names a film, not an edition. It stays valid across a
+        # re-publication (where the archive number may change); the follow-up
+        # still re-runs retrieval against the current edition, which drops the
+        # film if it has since been withdrawn or expired.
+        #
+        # `row.turn == turn` lets a turn be re-inspected after it was answered
+        # (the stored anchor is then this same film). A stale earlier turn must
+        # not borrow a later turn's anchor, so only the predecessor and the same
+        # turn are accepted.
+        if row and row[1] == visibility and row[0] in (turn - 1, turn) and row[2]:
+            try:
+                anchor = json.loads(row[2])
+            except (TypeError, ValueError):
+                return None
+            return anchor if isinstance(anchor, dict) else None
+        return None
 
     def record(self, actor, request, subtitle_release, reply, conversation=None):
         with self.connect() as db:
@@ -138,10 +151,15 @@ class RightsRegister:
                 if not latest or latest[0] != subtitle_release.cursor:
                     return json.loads(payload)
                 session, turn, visibility, anchor = conversation
+                stored = json.dumps(anchor,ensure_ascii=False,sort_keys=True) if anchor else ''
+                # Recording is ordered by turn, not by arrival. If answers to
+                # the same session complete out of order, an earlier turn must
+                # not clobber the film a later turn already confirmed. The
+                # cursor only breaks ties between equal turns.
                 db.execute('''INSERT INTO conversations VALUES (?,?,?,?,?,?)
                     ON CONFLICT(actor,session) DO UPDATE SET cursor=excluded.cursor, turn=excluded.turn,
                         visibility=excluded.visibility, anchor=excluded.anchor
-                    WHERE (excluded.cursor > conversations.cursor) OR
-                          (excluded.cursor = conversations.cursor AND excluded.turn > conversations.turn)''',
-                           (actor, session, subtitle_release.cursor, turn, visibility, anchor))
+                    WHERE (excluded.turn > conversations.turn) OR
+                          (excluded.turn = conversations.turn AND excluded.cursor > conversations.cursor)''',
+                           (actor, session, subtitle_release.cursor, turn, visibility, stored))
         return json.loads(payload)

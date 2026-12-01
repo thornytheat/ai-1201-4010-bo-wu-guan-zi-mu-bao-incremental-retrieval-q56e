@@ -1,5 +1,5 @@
 from dataclasses import replace
-from captionshelf.domain import InputError
+from captionshelf.domain import InputError, identifies_film, match_anchor
 from captionshelf.projection_query.contracts import Window
 from captionshelf.projection_query.service import inspect, prepare, preflight
 from tests.runtime_data import CaseData
@@ -38,3 +38,26 @@ class TestRequest(CaseData):
         second = Window.parse([6, 11], 'second')
         self.assertFalse(first.intersects(second))
         self.assertEqual(first.overlap(second),0)
+
+    def test_follow_up_without_anchor_does_not_reuse_repeated_title(self):
+        raw = self.request | {'text':'same','session':'desk','turn':2}
+        packet = prepare(raw,self.actor,self.frame,self.query.at)
+        self.assertTrue(packet.followup)
+        self.assertEqual(packet.projection_notes,('referent-needs-clarification',))
+        self.assertEqual(packet.script_terms,())
+
+    def test_follow_up_with_anchor_adds_the_confirmed_film_terms(self):
+        record = next(r for r in self.source.records if r.key == self.demo['expected']['first'])
+        anchor = {'asset_ref':record.subtitle_parameters['asset_ref'],
+                  'license_ref':record.subtitle_parameters['license_ref'],
+                  'program':record.subtitle_parameters['program'],'label':record.label}
+        raw = self.request | {'text':'same','session':'desk','turn':2}
+        packet = prepare(raw,self.actor,self.frame,self.query.at,anchor)
+        self.assertEqual(packet.projection_notes,('conversation-anchor',))
+        self.assertIn('exhibition',packet.script_terms)
+
+    def test_anchor_requires_a_stable_reference(self):
+        self.assertFalse(identifies_film({'label':'Tidal ships exhibition'}))
+        self.assertFalse(match_anchor(self.source.records[0],{'label':'Tidal ships exhibition'}))
+        record = next(r for r in self.source.records if r.key == self.demo['expected']['first'])
+        self.assertTrue(identifies_film({'asset_ref':record.subtitle_parameters['asset_ref']}))

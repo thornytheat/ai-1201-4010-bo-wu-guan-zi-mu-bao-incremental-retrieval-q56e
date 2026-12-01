@@ -116,9 +116,14 @@ class PlaybackNeed:
     projection_notes: tuple[str, ...] = ()
     session: str = ''
     turn: int = 0
+    # Stable identity of the film confirmed on the previous turn. Carried across
+    # edition swaps so a follow-up does not have to re-state the programme and
+    # cannot be answered from a same-titled card.
+    anchor: dict | None = None
+    followup: bool = False
 
 
-def make_query(raw, actor, now, script_terms=None, projection_notes=(), context_transform=dict):
+def make_query(raw, actor, now, script_terms=None, projection_notes=(), context_transform=dict, anchor=None):
     object_value(raw, 'query')
     text = wording(raw.get('text', ''), 'text', 600)
     at = integer(raw.get('at', now), 'at')
@@ -129,7 +134,7 @@ def make_query(raw, actor, now, script_terms=None, projection_notes=(), context_
         raise InputError('session and positive turn must appear together')
     playback_settings = context_transform(object_value(raw.get('context', {}), 'context'))
     return PlaybackNeed(actor, text, terms(text) if script_terms is None else tuple(script_terms), at, limit, playback_settings,
-                 tuple(projection_notes), session, turn)
+                 tuple(projection_notes), session, turn, anchor if isinstance(anchor, dict) else None)
 
 
 @dataclass(frozen=True)
@@ -202,6 +207,58 @@ def read_records(raw):
 
 def is_visible(record, actor):
     return not record.roles or bool(record.roles & actor.roles)
+
+
+def _clean(value):
+    return str(value or '').strip()
+
+
+def film_anchor(record):
+    """Stable identity of a confirmed film.
+
+    The record ``id`` is the archive number and may change when the collection
+    is re-versioned, so it is deliberately not part of the anchor. The asset and
+    licence references survive an edition swap and single a film out from a
+    same-titled card.
+    """
+    meta = record.subtitle_parameters
+    return {'asset_ref': _clean(meta.get('asset_ref')),
+            'license_ref': _clean(meta.get('license_ref')),
+            'program': _clean(meta.get('program')),
+            'label': record.label}
+
+
+def identifies_film(anchor):
+    if not isinstance(anchor, dict):
+        return False
+    return bool(_clean(anchor.get('asset_ref')) or _clean(anchor.get('license_ref')))
+
+
+def match_anchor(record, anchor):
+    """Return True when ``record`` is the film the anchor points at.
+
+    Any stable reference that still agrees is enough to bridge an edition swap.
+    A title alone is never enough: that is exactly what lets a same-titled card
+    stand in for the confirmed film.
+    """
+    if not isinstance(anchor, dict):
+        return False
+    meta = record.subtitle_parameters
+    wanted_asset = _clean(anchor.get('asset_ref'))
+    if wanted_asset and _clean(meta.get('asset_ref')) == wanted_asset:
+        return True
+    wanted_licence = _clean(anchor.get('license_ref'))
+    if wanted_licence and _clean(meta.get('license_ref')) == wanted_licence:
+        expected_program = _clean(anchor.get('program'))
+        return not expected_program or _clean(meta.get('program')) == expected_program
+    return False
+
+
+def anchor_terms(anchor):
+    if not isinstance(anchor, dict):
+        return ()
+    text = ' '.join((_clean(anchor.get('program')), _clean(anchor.get('label'))))
+    return terms(text)
 
 
 

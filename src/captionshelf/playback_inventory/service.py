@@ -1,7 +1,24 @@
 from collections import defaultdict
-from ..domain import InputError, fingerprint
+from ..domain import InputError, film_anchor, fingerprint
 from .contracts import Instruction
 from .outcome import checks_for, issue, ops_check
+
+
+def confirmation_anchor(query, ordering, decision):
+    """Anchor for the next turn.
+
+    Only a released caption package confirms a film. When this turn released
+    one, remember that film's stable identity. A follow-up that released
+    nothing keeps the film it was already about. A fresh query that released
+    nothing records no anchor rather than guessing from the ranking.
+    """
+    released = {item['id'] for item in decision.items}
+    for hit in ordering.playback_packages:
+        if hit.record.key in released:
+            return film_anchor(hit.record)
+    if query.followup and query.anchor:
+        return query.anchor
+    return None
 
 
 def finalize(query, ordering, source, frame, explanations, denials):
@@ -16,7 +33,7 @@ def finalize(query, ordering, source, frame, explanations, denials):
                     'notes':query.projection_notes, 'exclusions':denials,'retrieval':explanations,'ordering':ordering.package_summary}
     operational.update(audit_source,reason=ordering.cause,source_quarantine_count=len(source.archive_rejections))
     operational.update(operational_checks=checks_for(decision),shift_readiness=ops_check(query.playback_settings,decision.items))
-    return operational,decision.anchor
+    return operational,confirmation_anchor(query,ordering,decision)
 
 
 def receipt_identity(raw, query, subtitle_release):
